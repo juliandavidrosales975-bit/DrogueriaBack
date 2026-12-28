@@ -1,3 +1,4 @@
+import http from 'http';
 import express from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
@@ -5,6 +6,7 @@ import compression from 'compression';
 import cookieParser from 'cookie-parser';
 import morgan from 'morgan';
 import { createSupabaseClient, closeSupabaseClient } from '@core/database/connection';
+import { initSocketServer } from '@core/realtime/socket';
 import { env } from '@config/env';
 import { errorHandler } from '@shared/middlewares/errorHandler';
 import { logger } from '@shared/utils/logger';
@@ -128,8 +130,11 @@ const startServer = async () => {
     // Conectar cliente Supabase
     createSupabaseClient();
 
-    // Iniciar servidor HTTP
-    const server = app.listen(env.port, () => {
+    // Iniciar servidor HTTP + Socket.IO
+    const httpServer = http.createServer(app);
+    initSocketServer(httpServer);
+
+    const server = httpServer.listen(env.port, () => {
       logger.info(`🚀 Servidor corriendo en puerto ${env.port}`);
       logger.info(`📝 Entorno: ${env.nodeEnv}`);
       logger.info(`🌐 http://localhost:${env.port}`);
