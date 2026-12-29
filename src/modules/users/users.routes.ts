@@ -1,16 +1,15 @@
 import { Router } from 'express';
 import { UsersService } from './users.service';
 import { requireAuth, authorize } from '@shared/middlewares/auth.middleware';
-import { SUPER_ADMIN, PHARMACY_ADMIN, STORE_ADMIN } from '@shared/utils/roles';
+import { SYSTEM_ADMINS, ALL_ADMINS } from '@shared/utils/roles';
 
 const usersRouter: Router = Router();
 const usersService = new UsersService();
 
-const ADMIN_ROLES = [SUPER_ADMIN, PHARMACY_ADMIN, STORE_ADMIN];
+const ADMIN_ROLES = [...SYSTEM_ADMINS];
 
-// GET /api/users/store/staff — Listar el personal (cajeros, vendedores, etc.) de la propia tienda
-// Usado por el Administrador de Drogueria o Administrador de Tienda para filtrar reportes por empleado.
-usersRouter.get('/store/staff', requireAuth, authorize(PHARMACY_ADMIN, STORE_ADMIN), async (req, res, next) => {
+// GET /api/users/store/staff — Listar el personal (cajeros, vendedores, meseros, etc.) de la propia tienda
+usersRouter.get('/store/staff', requireAuth, authorize(...ALL_ADMINS), async (req, res, next) => {
   try {
     const storeId = req.user?.storeId;
     if (!storeId) {

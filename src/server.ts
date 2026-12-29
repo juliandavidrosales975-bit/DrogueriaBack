@@ -93,6 +93,7 @@ import { usersRouter } from '@modules/users/users.routes';
 import { storesRouter } from '@modules/stores/stores.routes';
 import { cashRegisterRouter } from '@modules/cash-registers/cash-register.routes';
 import { reservationsRouter } from '@modules/reservations/reservations.routes';
+import { restaurantRouter } from '@modules/restaurant/restaurant.routes';
 import { encryptionMiddleware } from './shared/middlewares/encryption.middleware';
 
 // Cifrado híbrido (RSA Asimétrico + Cifrado César) para datos en tránsito
@@ -112,6 +113,7 @@ app.use('/api/users', usersRouter);
 app.use('/api/stores', storesRouter);
 app.use('/api/cash-registers', cashRegisterRouter);
 app.use('/api/reservations', reservationsRouter);
+app.use('/api/restaurant', restaurantRouter);
 
 // Error handler
 app.use(errorHandler);

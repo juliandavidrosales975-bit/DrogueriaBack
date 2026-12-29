@@ -4,7 +4,7 @@ import { env } from '@config/env';
 import { ApiError } from '@shared/errors/ApiError';
 import { getSupabaseClient } from '@core/database/connection';
 
-export type StoreType = 'PHARMACY' | 'STORE';
+export type StoreType = 'PHARMACY' | 'STORE' | 'RESTAURANT';
 export type SubscriptionStatus = 'TRIAL' | 'ACTIVE' | 'EXPIRED' | 'SUSPENDED';
 
 export interface JwtPayload {

@@ -15,7 +15,7 @@ export type UserWithRole = {
   roleName: string | null;
   storeId: string | null;
   storeName: string | null;
-  storeType: 'PHARMACY' | 'STORE' | null;
+  storeType: 'PHARMACY' | 'STORE' | 'RESTAURANT' | null;
   hasReservations?: boolean;
   subscriptionStatus?: 'TRIAL' | 'ACTIVE' | 'EXPIRED' | 'SUSPENDED' | null;
   trialEndsAt?: string | null;
@@ -81,7 +81,7 @@ const mapUser = (row: any): UserWithRole => {
     roleName: row.roles?.name ?? null,
     storeId: row.store_id ?? null,
     storeName: store?.name ?? null,
-    storeType: (store?.type as 'PHARMACY' | 'STORE') ?? null,
+    storeType: (store?.type as 'PHARMACY' | 'STORE' | 'RESTAURANT') ?? null,
     hasReservations: Boolean(store?.has_reservations),
     subscriptionStatus: status,
     trialEndsAt,

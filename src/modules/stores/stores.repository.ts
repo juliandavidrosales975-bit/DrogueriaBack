@@ -1,7 +1,7 @@
 import { getSupabaseClient, throwIfError } from '@core/database/connection';
 import { generateId } from '@shared/utils/cuid';
 
-export type StoreType = 'PHARMACY' | 'STORE';
+export type StoreType = 'PHARMACY' | 'STORE' | 'RESTAURANT';
 export type SubscriptionStatus = 'TRIAL' | 'ACTIVE' | 'EXPIRED' | 'SUSPENDED';
 
 export type Store = {
