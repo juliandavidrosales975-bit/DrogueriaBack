@@ -3,7 +3,7 @@ import { ApiError } from '@shared/errors/ApiError';
 import { createAuditLog } from '@shared/utils/audit';
 import { generateId } from '@shared/utils/cuid';
 
-export type TableStatus = 'AVAILABLE' | 'OCCUPIED' | 'BILL_REQUESTED';
+export type TableStatus = 'AVAILABLE' | 'OCCUPIED' | 'RESERVED' | 'BILL_REQUESTED';
 
 export interface RestaurantOrderItem {
   productId: string;
@@ -17,6 +17,7 @@ export interface RestaurantOrderItem {
   unitLabel: string;
   productUnitId: string | null;
   note?: string;
+  skipKitchenPrint?: boolean;
 }
 
 export interface RestaurantOrderRecord {
@@ -28,7 +29,11 @@ export interface RestaurantOrderRecord {
   customerId: string | null;
   customerName: string | null;
   notes: string | null;
-  status: 'OPEN' | 'BILL_REQUESTED' | 'PAID' | 'CANCELLED';
+  guestsCount: number;
+  discountType: 'PERCENT' | 'AMOUNT';
+  discountValue: number;
+  tipAmount: number;
+  status: 'OPEN' | 'IN_PROGRESS' | 'BILL_REQUESTED' | 'INVOICED' | 'PAID' | 'CANCELLED' | 'COURTESY' | 'INTERNAL';
   items: RestaurantOrderItem[];
   subtotal: number;
   saleId: string | null;
@@ -74,6 +79,10 @@ function mapOrder(row: any): RestaurantOrderRecord {
     customerId: row.customer_id ?? null,
     customerName: row.customer_name ?? null,
     notes: row.notes ?? null,
+    guestsCount: Number(row.guests_count || 1),
+    discountType: (row.discount_type as 'PERCENT' | 'AMOUNT') ?? 'AMOUNT',
+    discountValue: Number(row.discount_value || 0),
+    tipAmount: Number(row.tip_amount || 0),
     status: row.status,
     items: Array.isArray(row.items) ? row.items : [],
     subtotal: Number(row.subtotal || 0),
@@ -90,9 +99,13 @@ export class RestaurantService {
 
   /**
    * Lista todas las mesas activas de un restaurante junto con su pedido abierto actual.
-   * Si el establecimiento aún no tiene mesas creadas, genera las mesas iniciales automáticamente.
+   * Si el usuario tiene mesas asignadas específicamente y no tiene `orders.view_all`,
+   * solo retorna las mesas asignadas.
    */
-  async listTables(storeId: string): Promise<RestaurantTableRecord[]> {
+  async listTables(
+    storeId: string,
+    options?: { actorUserId?: string; canViewAll?: boolean }
+  ): Promise<RestaurantTableRecord[]> {
     let { data: tables, error } = await this.client
       .from('restaurant_tables')
       .select('*')
@@ -119,6 +132,20 @@ export class RestaurantService {
         .select('*');
       throwIfError(seedError);
       tables = inserted ?? [];
+    }
+
+    // Restricción de mesas asignadas a un usuario (si existe al menos 1 asignación)
+    if (options?.actorUserId && !options?.canViewAll) {
+      const { data: assigned } = await this.client
+        .from('table_user_assignments')
+        .select('table_id')
+        .eq('store_id', storeId)
+        .eq('user_id', options.actorUserId);
+
+      if (assigned && assigned.length > 0) {
+        const allowedSet = new Set(assigned.map((a: any) => a.table_id));
+        tables = (tables as any[]).filter((t) => allowedSet.has(t.id));
+      }
     }
 
     const { data: openOrders, error: ordersError } = await this.client
@@ -489,5 +516,160 @@ export class RestaurantService {
       .eq('store_id', input.storeId);
 
     return { closed: true, tableId };
+  }
+
+  /**
+   * Mueve un pedido abierto de una mesa origen a una mesa destino disponible.
+   */
+  async moveOrderToTable(
+    sourceTableId: string,
+    targetTableId: string,
+    input: { storeId: string; actorUserId: string; ipAddress?: string }
+  ) {
+    if (sourceTableId === targetTableId) {
+      throw ApiError.badRequest('La mesa destino debe ser diferente a la mesa actual');
+    }
+
+    const { data: sourceOrder } = await this.client
+      .from('restaurant_orders')
+      .select('*')
+      .eq('table_id', sourceTableId)
+      .eq('store_id', input.storeId)
+      .in('status', ['OPEN', 'BILL_REQUESTED'])
+      .maybeSingle();
+
+    if (!sourceOrder) {
+      throw ApiError.notFound('No hay pedido abierto en la mesa origen');
+    }
+
+    const { data: targetOccupied } = await this.client
+      .from('restaurant_orders')
+      .select('id')
+      .eq('table_id', targetTableId)
+      .eq('store_id', input.storeId)
+      .in('status', ['OPEN', 'BILL_REQUESTED'])
+      .maybeSingle();
+
+    if (targetOccupied) {
+      throw ApiError.badRequest('La mesa destino ya tiene un pedido activo');
+    }
+
+    const nowIso = new Date().toISOString();
+    const targetStatus: TableStatus =
+      sourceOrder.status === 'BILL_REQUESTED' ? 'BILL_REQUESTED' : 'OCCUPIED';
+
+    await this.client
+      .from('restaurant_orders')
+      .update({ table_id: targetTableId, updated_at: nowIso })
+      .eq('id', sourceOrder.id);
+
+    await this.client
+      .from('restaurant_tables')
+      .update({ status: 'AVAILABLE', updated_at: nowIso })
+      .eq('id', sourceTableId);
+
+    await this.client
+      .from('restaurant_tables')
+      .update({ status: targetStatus, updated_at: nowIso })
+      .eq('id', targetTableId);
+
+    await createAuditLog({
+      entityType: 'restaurant_order',
+      entityId: sourceOrder.id,
+      action: 'restaurant_order.moved',
+      description: `Pedido movido de mesa ${sourceTableId} a mesa ${targetTableId}`,
+      userId: input.actorUserId,
+      storeId: input.storeId,
+      severity: 'warning',
+      ipAddress: input.ipAddress,
+      metadata: { sourceTableId, targetTableId, subtotal: sourceOrder.subtotal },
+    });
+
+    return { moved: true, orderId: sourceOrder.id, sourceTableId, targetTableId };
+  }
+
+  /** Obtiene los usuarios y productos asignados a una mesa. */
+  async getTableAssignments(tableId: string, storeId: string) {
+    const [{ data: users }, { data: products }] = await Promise.all([
+      this.client
+        .from('table_user_assignments')
+        .select('user_id')
+        .eq('store_id', storeId)
+        .eq('table_id', tableId),
+      this.client
+        .from('table_product_assignments')
+        .select('product_id')
+        .eq('store_id', storeId)
+        .eq('table_id', tableId),
+    ]);
+
+    return {
+      tableId,
+      userIds: (users ?? []).map((u: any) => u.user_id as string),
+      productIds: (products ?? []).map((p: any) => p.product_id as string),
+    };
+  }
+
+  /** Actualiza las asignaciones de usuarios y/o productos para una mesa (con auditoría). */
+  async setTableAssignments(
+    tableId: string,
+    input: {
+      storeId: string;
+      userIds?: string[];
+      productIds?: string[];
+      actorUserId: string;
+      ipAddress?: string;
+    }
+  ) {
+    if (input.userIds !== undefined) {
+      await this.client
+        .from('table_user_assignments')
+        .delete()
+        .eq('store_id', input.storeId)
+        .eq('table_id', tableId);
+
+      if (input.userIds.length > 0) {
+        await this.client.from('table_user_assignments').insert(
+          input.userIds.map((userId) => ({
+            id: generateId(),
+            store_id: input.storeId,
+            user_id: userId,
+            table_id: tableId,
+          }))
+        );
+      }
+    }
+
+    if (input.productIds !== undefined) {
+      await this.client
+        .from('table_product_assignments')
+        .delete()
+        .eq('store_id', input.storeId)
+        .eq('table_id', tableId);
+
+      if (input.productIds.length > 0) {
+        await this.client.from('table_product_assignments').insert(
+          input.productIds.map((productId) => ({
+            id: generateId(),
+            store_id: input.storeId,
+            product_id: productId,
+            table_id: tableId,
+          }))
+        );
+      }
+    }
+
+    await createAuditLog({
+      entityType: 'restaurant_table',
+      entityId: tableId,
+      action: 'restaurant_table.assignments_updated',
+      description: `Asignaciones de mesa actualizadas (${input.userIds?.length ?? 0} usuarios, ${input.productIds?.length ?? 0} productos)`,
+      userId: input.actorUserId,
+      storeId: input.storeId,
+      severity: 'info',
+      ipAddress: input.ipAddress,
+    });
+
+    return this.getTableAssignments(tableId, input.storeId);
   }
 }

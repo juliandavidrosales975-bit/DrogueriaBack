@@ -13,6 +13,7 @@ export const STORE_SELLER = 'Vendedor';
 
 /** Roles exclusivos para restaurantes */
 export const RESTAURANT_ADMIN = 'Administrador de Restaurante';
+export const RESTAURANT_CASHIER = 'Caja';
 export const RESTAURANT_WAITER = 'Mesero';
 
 /** Super Administrador (gestiona todo el sistema) */
@@ -29,10 +30,11 @@ export const SYSTEM_ADMINS = [
 /** Todos los roles de administrador por tipo de establecimiento */
 export const ALL_ADMINS = [PHARMACY_ADMIN, STORE_ADMIN, RESTAURANT_ADMIN] as const;
 
-/** Todos los roles de operación (cajero/vendedor/mesero) por tipo de establecimiento */
+/** Todos los roles de operación (cajero/vendedor/mesero/caja) por tipo de establecimiento */
 export const ALL_OPERATORS = [
   PHARMACY_CASHIER,
   STORE_SELLER,
+  RESTAURANT_CASHIER,
   RESTAURANT_WAITER,
 ] as const;
 
@@ -43,6 +45,7 @@ export const ALL_BUSINESS_ROLES = [
   STORE_ADMIN,
   STORE_SELLER,
   RESTAURANT_ADMIN,
+  RESTAURANT_CASHIER,
   RESTAURANT_WAITER,
 ] as const;
 
@@ -50,5 +53,6 @@ export const ALL_BUSINESS_ROLES = [
 export const OPERATOR_ROLES = [
   PHARMACY_CASHIER,
   STORE_SELLER,
+  RESTAURANT_CASHIER,
   RESTAURANT_WAITER,
 ] as const;

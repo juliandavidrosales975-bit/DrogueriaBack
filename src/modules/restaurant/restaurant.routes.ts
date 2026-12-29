@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { RestaurantService } from './restaurant.service';
 import { requireAuth, authorize, requireActiveSubscription } from '@shared/middlewares/auth.middleware';
+import { requirePermission, resolvePermissionsForUser } from '@shared/middlewares/permission.middleware';
 import { ALL_ADMINS, ALL_BUSINESS_ROLES } from '@shared/utils/roles';
 import { ApiError } from '@shared/errors/ApiError';
 
@@ -17,7 +18,11 @@ restaurantRouter.get('/tables', async (req, res, next) => {
   try {
     const storeId = req.user?.storeId;
     if (!storeId) throw ApiError.forbidden('No tienes un establecimiento asignado');
-    const data = await restaurantService.listTables(storeId);
+    const perms = await resolvePermissionsForUser(req.user!.id, req.user!.role, storeId);
+    const data = await restaurantService.listTables(storeId, {
+      actorUserId: req.user!.id,
+      canViewAll: Boolean(perms['orders.view_all']),
+    });
     res.json({ success: true, data });
   } catch (error) {
     next(error);
@@ -149,5 +154,78 @@ restaurantRouter.post('/tables/:id/close', requireActiveSubscription, async (req
     next(error);
   }
 });
+
+/**
+ * POST /api/restaurant/tables/:id/move
+ * Mueve un pedido abierto a otra mesa disponible.
+ */
+restaurantRouter.post(
+  '/tables/:id/move',
+  requirePermission('orders', 'move_table'),
+  requireActiveSubscription,
+  async (req, res, next) => {
+    try {
+      const storeId = req.user?.storeId;
+      if (!storeId) throw ApiError.forbidden('No tienes un establecimiento asignado');
+      const data = await restaurantService.moveOrderToTable(
+        req.params.id as string,
+        req.body.targetTableId as string,
+        {
+          storeId,
+          actorUserId: req.user!.id,
+          ipAddress: req.ip,
+        }
+      );
+      res.json({ success: true, data });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+/**
+ * GET /api/restaurant/tables/:id/assignments
+ * Lista los usuarios y productos asignados a una mesa.
+ */
+restaurantRouter.get(
+  '/tables/:id/assignments',
+  requirePermission('admin', 'assign_tables'),
+  async (req, res, next) => {
+    try {
+      const storeId = req.user?.storeId;
+      if (!storeId) throw ApiError.forbidden('No tienes un establecimiento asignado');
+      const data = await restaurantService.getTableAssignments(req.params.id as string, storeId);
+      res.json({ success: true, data });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+/**
+ * PUT /api/restaurant/tables/:id/assignments
+ * Actualiza los usuarios y productos asignados a una mesa.
+ */
+restaurantRouter.put(
+  '/tables/:id/assignments',
+  requirePermission('admin', 'assign_tables'),
+  requireActiveSubscription,
+  async (req, res, next) => {
+    try {
+      const storeId = req.user?.storeId;
+      if (!storeId) throw ApiError.forbidden('No tienes un establecimiento asignado');
+      const data = await restaurantService.setTableAssignments(req.params.id as string, {
+        storeId,
+        userIds: req.body.userIds,
+        productIds: req.body.productIds,
+        actorUserId: req.user!.id,
+        ipAddress: req.ip,
+      });
+      res.json({ success: true, data });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
 
 export { restaurantRouter };

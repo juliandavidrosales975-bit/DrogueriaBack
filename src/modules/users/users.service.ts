@@ -12,6 +12,7 @@ import {
   STORE_ADMIN,
   STORE_SELLER,
   RESTAURANT_ADMIN,
+  RESTAURANT_CASHIER,
   RESTAURANT_WAITER,
 } from '@shared/utils/roles';
 
@@ -124,10 +125,10 @@ export class UsersService {
           );
         }
       } else if (actorUser.role === RESTAURANT_ADMIN) {
-        const allowedRoles = [RESTAURANT_WAITER, RESTAURANT_ADMIN];
+        const allowedRoles = [RESTAURANT_WAITER, RESTAURANT_CASHIER, RESTAURANT_ADMIN];
         if (!allowedRoles.includes(targetRole.name)) {
           throw ApiError.forbidden(
-            'Como Administrador de Restaurante solo puedes crear meseros o administradores de restaurante',
+            'Como Administrador de Restaurante solo puedes crear meseros, caja o administradores de restaurante',
           );
         }
       } else {
@@ -204,9 +205,9 @@ export class UsersService {
             throw ApiError.forbidden('Solo puedes asignar roles de Vendedor o Administrador de Tienda');
           }
         } else if (actorUser.role === RESTAURANT_ADMIN) {
-          const allowedRoles = [RESTAURANT_WAITER, RESTAURANT_ADMIN];
+          const allowedRoles = [RESTAURANT_WAITER, RESTAURANT_CASHIER, RESTAURANT_ADMIN];
           if (!allowedRoles.includes(targetRole.name)) {
-            throw ApiError.forbidden('Solo puedes asignar roles de Mesero o Administrador de Restaurante');
+            throw ApiError.forbidden('Solo puedes asignar roles de Mesero, Caja o Administrador de Restaurante');
           }
         } else {
           throw ApiError.forbidden('No tienes permisos para modificar roles');
