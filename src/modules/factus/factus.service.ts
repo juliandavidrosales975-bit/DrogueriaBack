@@ -165,11 +165,19 @@ export class FactusService {
 
       const data: any = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const detail =
-          data?.message ||
-          (data?.data?.errors ? JSON.stringify(data.data.errors) : null) ||
-          (data?.errors ? JSON.stringify(data.errors) : null) ||
-          `Error Factus HTTP ${res.status}`;
+        const rawErrors = data?.data?.errors ?? data?.errors;
+        let errorDetails = '';
+        if (rawErrors && typeof rawErrors === 'object') {
+          const entries = Object.values(rawErrors)
+            .flat()
+            .map((v) => String(v))
+            .filter(Boolean);
+          if (entries.length > 0) {
+            errorDetails = entries.slice(0, 3).join(' | ');
+          }
+        }
+        const baseMsg = data?.message || `Error Factus HTTP ${res.status}`;
+        const detail = errorDetails ? `${baseMsg}: ${errorDetails}` : baseMsg;
         throw new FactusHttpError(res.status, detail, data);
       }
       return data as T;
@@ -345,9 +353,10 @@ export class FactusService {
       })),
     });
 
+    let activeRef = referenceCode;
+
     try {
       let response: any;
-      let activeRef = referenceCode;
       try {
         response = await this.validateBill(payload);
       } catch (firstErr: any) {
@@ -413,6 +422,13 @@ export class FactusService {
     } catch (err: any) {
       const status = err instanceof FactusHttpError ? err.status : 500;
       const rawMsg = err?.message || 'Error al emitir factura electrónica en Factus';
+
+      // Si DIAN rechazó con 422, limpiamos la factura no validada en Factus para que no deje
+      // bloqueada la cola (error 409) para las siguientes ventas.
+      if (status === 422) {
+        await this.destroyBillByReference(activeRef);
+      }
+
       const errorMsg =
         status === 409
           ? 'Factus tiene una factura pendiente por enviar a la DIAN (común en el Sandbox compartido). Espera unos segundos y presiona Reintentar en Facturas.'
@@ -425,7 +441,7 @@ export class FactusService {
         .update({
           estado_factura: nextEstado,
           error_factura: errorMsg,
-          factus_reference_code: referenceCode,
+          factus_reference_code: status === 422 ? null : activeRef,
           updated_at: new Date().toISOString(),
         })
         .eq('id', sale.id);
