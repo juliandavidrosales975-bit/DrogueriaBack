@@ -1,5 +1,7 @@
 import { Router } from 'express';
 import { AuthController } from './auth.controller';
+import { requireAuth, authorize } from '@shared/middlewares/auth.middleware';
+import { ALL_ADMINS } from '@shared/utils/roles';
 
 const router: Router = Router();
 const authController = new AuthController();
@@ -53,5 +55,12 @@ router.post('/refresh', authController.refreshToken);
  *     tags: [Auth]
  */
 router.get('/me', authController.me);
+
+router.post(
+  '/switch-store',
+  requireAuth,
+  authorize(...ALL_ADMINS, 'Administrador'),
+  authController.switchStore
+);
 
 export { router as authRouter };

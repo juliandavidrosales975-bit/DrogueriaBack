@@ -1,11 +1,25 @@
 import { Router } from 'express';
 import { StoresService } from './stores.service';
 import { requireAuth, authorize } from '@shared/middlewares/auth.middleware';
+import { ALL_ADMINS, SUPER_ADMIN } from '@shared/utils/roles';
 
 const storesRouter: Router = Router();
 const storesService = new StoresService();
 
-const SUPER_ADMIN = 'Super Administrador';
+// GET /api/stores/my-branches — Sedes accesibles para el administrador del establecimiento
+storesRouter.get(
+  '/my-branches',
+  requireAuth,
+  authorize(...ALL_ADMINS, 'Administrador'),
+  async (req, res, next) => {
+    try {
+      const data = await storesService.listAccessibleBranchesForUser(req.user!.id);
+      res.json({ success: true, data });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
 
 storesRouter.use(requireAuth, authorize(SUPER_ADMIN));
 

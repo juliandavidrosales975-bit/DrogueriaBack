@@ -1,5 +1,6 @@
 import { StoresRepository, CreateStoreInput, UpdateStoreInput, SubscriptionStatus } from './stores.repository';
 import { ApiError } from '@shared/errors/ApiError';
+import { getSupabaseClient } from '@core/database/connection';
 
 export class StoresService {
   private storesRepo = new StoresRepository();
@@ -16,7 +17,60 @@ export class StoresService {
 
   async create(input: CreateStoreInput) {
     if (!input.name?.trim()) throw ApiError.badRequest('El nombre del establecimiento es obligatorio');
-    return this.storesRepo.create(input);
+
+    let payload: CreateStoreInput = { ...input };
+
+    // Si es una sede hija, heredar configuración base del establecimiento principal
+    if (input.parentStoreId) {
+      const parent = await this.storesRepo.findById(input.parentStoreId);
+      if (!parent) throw ApiError.notFound('Establecimiento principal no encontrado');
+      if (parent.parentStoreId) {
+        throw ApiError.badRequest('No se puede crear una sede debajo de otra sede. Selecciona el establecimiento principal.');
+      }
+
+      payload = {
+        ...payload,
+        type: input.type ?? parent.type,
+        nit: input.nit !== undefined ? input.nit : parent.nit,
+        hasReservations: input.hasReservations !== undefined ? input.hasReservations : parent.hasReservations,
+        subscriptionStatus: input.subscriptionStatus ?? parent.subscriptionStatus,
+        trialDays: input.trialDays !== undefined ? input.trialDays : parent.trialDays,
+        trialEndsAt: input.trialEndsAt !== undefined ? input.trialEndsAt : parent.trialEndsAt,
+      };
+    }
+
+    const created = await this.storesRepo.create(payload);
+
+    if (input.parentStoreId && input.cloneCatalog) {
+      await this.storesRepo.cloneCatalogFromStore(input.parentStoreId, created.id, created.type);
+    }
+
+    return created;
+  }
+
+  /**
+   * Lista las sedes a las que tiene acceso un administrador de establecimiento.
+   * Si pertenece al establecimiento principal, ve la sede principal + todas sus sedes hijas.
+   */
+  async listAccessibleBranchesForUser(userId: string) {
+    const client = getSupabaseClient() as any;
+    const { data: userRow } = await client
+      .from('users')
+      .select('store_id')
+      .eq('id', userId)
+      .maybeSingle();
+
+    const homeStoreId = userRow?.store_id as string | null;
+    if (!homeStoreId) return [];
+
+    const homeStore = await this.storesRepo.findById(homeStoreId);
+    if (!homeStore) return [];
+
+    if (!homeStore.parentStoreId) {
+      return this.storesRepo.findChainByMainStoreId(homeStore.id);
+    }
+
+    return [homeStore];
   }
 
   async update(id: string, input: UpdateStoreInput) {

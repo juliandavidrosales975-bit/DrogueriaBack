@@ -57,4 +57,17 @@ export class AuthController {
       data: user,
     });
   });
+
+  switchStore = asyncHandler(async (req: Request, res: Response) => {
+    if (!req.user) {
+      throw ApiError.unauthorized('No autenticado');
+    }
+    const { storeId } = req.body;
+    const result = await this.authService.switchStore(req.user.id, storeId);
+    res.json({
+      success: true,
+      message: 'Sede cambiada correctamente',
+      data: result,
+    });
+  });
 }

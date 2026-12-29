@@ -278,4 +278,93 @@ export class AuthService {
       throw ApiError.unauthorized('Token no válido');
     }
   }
+
+  /**
+   * Cambia la sede activa en el JWT de un administrador de establecimiento
+   * entre su sede principal y cualquiera de sus sedes hijas.
+   */
+  async switchStore(userId: string, targetStoreId: string) {
+    if (!targetStoreId) {
+      throw ApiError.badRequest('Debes indicar la sede a seleccionar');
+    }
+
+    const userWithRole = await this.authRepo.getUserWithRole(userId);
+    if (!userWithRole) {
+      throw ApiError.unauthorized('Usuario no encontrado');
+    }
+
+    const homeStoreId = userWithRole.storeId;
+    if (!homeStoreId) {
+      throw ApiError.forbidden('Tu usuario no tiene un establecimiento asignado');
+    }
+
+    const client = getSupabaseClient() as any;
+    const { data: targetStore, error } = await client
+      .from('stores')
+      .select('*')
+      .eq('id', targetStoreId)
+      .eq('is_active', true)
+      .maybeSingle();
+
+    if (error || !targetStore) {
+      throw ApiError.notFound('Sede no encontrada o inactiva');
+    }
+
+    // Seguridad: solo puede cambiar a su propia sede principal o a una sede hija de su establecimiento principal
+    const isAllowed =
+      targetStore.id === homeStoreId || targetStore.parent_store_id === homeStoreId;
+
+    if (!isAllowed) {
+      throw ApiError.forbidden('No tienes permisos para acceder a esta sede');
+    }
+
+    const status = targetStore.subscription_status ?? 'TRIAL';
+    const trialEndsAt = targetStore.trial_ends_at ?? null;
+    let isTrialExpired = false;
+    let daysRemaining: number | null = null;
+    if (status === 'EXPIRED' || status === 'SUSPENDED') {
+      isTrialExpired = true;
+      daysRemaining = 0;
+    } else if (status === 'TRIAL' && trialEndsAt) {
+      const diffMs = new Date(trialEndsAt).getTime() - Date.now();
+      daysRemaining = Math.max(0, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
+      isTrialExpired = diffMs <= 0;
+    }
+
+    const switchedPayload = {
+      id: userWithRole.id,
+      email: userWithRole.email,
+      roleName: userWithRole.roleName,
+      storeId: targetStore.id as string,
+      storeName: targetStore.name as string,
+      storeType: (targetStore.type as 'PHARMACY' | 'STORE' | 'RESTAURANT') ?? 'PHARMACY',
+      subscriptionStatus: status,
+      trialEndsAt,
+      daysRemaining,
+      isTrialExpired,
+      permissions: userWithRole.permissions ?? null,
+    };
+
+    const accessToken = this.generateAccessToken(switchedPayload);
+
+    return {
+      accessToken,
+      user: {
+        id: userWithRole.id,
+        email: userWithRole.email,
+        username: userWithRole.username,
+        fullName: userWithRole.fullName,
+        role: userWithRole.roleName,
+        storeId: targetStore.id,
+        storeName: targetStore.name,
+        storeType: switchedPayload.storeType,
+        hasReservations: Boolean(targetStore.has_reservations),
+        subscriptionStatus: status,
+        trialEndsAt,
+        daysRemaining,
+        isTrialExpired,
+        permissions: userWithRole.permissions ?? null,
+      },
+    };
+  }
 }
