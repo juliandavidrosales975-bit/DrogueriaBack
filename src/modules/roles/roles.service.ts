@@ -9,6 +9,23 @@ import {
 } from '@shared/utils/permissions-catalog';
 import { resolvePermissionsForUser } from '@shared/middlewares/permission.middleware';
 
+import {
+  PHARMACY_ADMIN,
+  PHARMACY_CASHIER,
+  RESTAURANT_ADMIN,
+  RESTAURANT_CASHIER,
+  RESTAURANT_WAITER,
+  STORE_ADMIN,
+  STORE_SELLER,
+} from '@shared/utils/roles';
+import type { StoreType } from '@shared/middlewares/auth.middleware';
+
+const SYSTEM_ROLES_BY_STORE_TYPE: Record<StoreType, Set<string>> = {
+  PHARMACY: new Set([PHARMACY_ADMIN, PHARMACY_CASHIER]),
+  STORE: new Set([STORE_ADMIN, STORE_SELLER]),
+  RESTAURANT: new Set([RESTAURANT_ADMIN, RESTAURANT_CASHIER, RESTAURANT_WAITER]),
+};
+
 export interface RoleWithPermissions {
   id: string;
   name: string;
@@ -32,7 +49,10 @@ export class RolesService {
     return resolvePermissionsForUser(userId, roleName, storeId);
   }
 
-  async listRoles(storeId?: string | null): Promise<RoleWithPermissions[]> {
+  async listRoles(
+    storeId?: string | null,
+    storeType?: StoreType | null
+  ): Promise<RoleWithPermissions[]> {
     let query = this.client
       .from('roles')
       .select('*')
@@ -46,7 +66,19 @@ export class RolesService {
     const { data: roles, error } = await query;
     throwIfError(error);
 
-    const roleIds = (roles ?? []).map((r: any) => r.id);
+    const allowedSystemNames = storeType ? SYSTEM_ROLES_BY_STORE_TYPE[storeType] : null;
+    const filteredRoles = (roles ?? []).filter((r: any) => {
+      if (r.name === 'Super Administrador') return false;
+      // Roles personalizados del propio establecimiento siempre se muestran
+      if (r.store_id) return true;
+      // Roles predeterminados del sistema: filtrar por tipo de establecimiento
+      if (allowedSystemNames) {
+        return allowedSystemNames.has(r.name);
+      }
+      return true;
+    });
+
+    const roleIds = filteredRoles.map((r: any) => r.id);
     const permsByRole = new Map<string, Array<{ module: string; action: string; allowed: boolean }>>();
 
     if (roleIds.length > 0) {
@@ -62,9 +94,7 @@ export class RolesService {
       }
     }
 
-    return (roles ?? [])
-      .filter((r: any) => r.name !== 'Super Administrador')
-      .map((r: any) => {
+    return filteredRoles.map((r: any) => {
         const defaults = getDefaultPermissionsForRole(r.name);
         const overrides = permsByRole.get(r.id) ?? [];
         const permissions: Record<string, boolean> = { ...defaults };

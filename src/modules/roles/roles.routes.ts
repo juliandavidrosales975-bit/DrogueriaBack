@@ -27,10 +27,10 @@ rolesRouter.get('/my-permissions', async (req, res, next) => {
   }
 });
 
-/** GET /api/roles — Lista roles del sistema y personalizados del negocio */
+/** GET /api/roles — Lista roles del sistema (filtrados por tipo de negocio) y personalizados */
 rolesRouter.get('/', requirePermission('admin', 'roles'), async (req, res, next) => {
   try {
-    const data = await rolesService.listRoles(req.user?.storeId);
+    const data = await rolesService.listRoles(req.user?.storeId, req.user?.storeType);
     res.json({ success: true, data });
   } catch (error) {
     next(error);
