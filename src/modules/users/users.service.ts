@@ -1,5 +1,6 @@
 import bcrypt from 'bcryptjs';
 import { UsersRepository } from './users.repository';
+import { StoresService } from '@modules/stores/stores.service';
 import { ApiError } from '@shared/errors/ApiError';
 import { env } from '@config/env';
 import { createAuditLog } from '@shared/utils/audit';
@@ -44,11 +45,22 @@ type UpdateUserInput = {
 
 export class UsersService {
   private usersRepo = new UsersRepository();
+  private storesService = new StoresService();
+
+  /** Retorna los IDs de sedes que puede gestionar un administrador de establecimiento. */
+  private async getAccessibleStoreIds(actorUser: JwtPayload): Promise<string[]> {
+    const branches = await this.storesService.listAccessibleBranchesForUser(actorUser.id);
+    if (branches.length > 0) {
+      return branches.map((b) => b.id);
+    }
+    return actorUser.storeId ? [actorUser.storeId] : [];
+  }
 
   async list(actorUser?: JwtPayload) {
     if (actorUser && actorUser.role !== SUPER_ADMIN) {
-      if (!actorUser.storeId) return [];
-      return this.usersRepo.findByStoreId(actorUser.storeId);
+      const accessibleIds = await this.getAccessibleStoreIds(actorUser);
+      if (!accessibleIds.length) return [];
+      return this.usersRepo.findByStoreIds(accessibleIds);
     }
     return this.usersRepo.findAll();
   }
@@ -66,7 +78,8 @@ export class UsersService {
     const user = await this.usersRepo.findById(id);
     if (!user) throw ApiError.notFound('Usuario no encontrado');
     if (actorUser && actorUser.role !== SUPER_ADMIN) {
-      if (user.storeId !== actorUser.storeId) {
+      const accessibleIds = await this.getAccessibleStoreIds(actorUser);
+      if (!user.storeId || !accessibleIds.includes(user.storeId)) {
         throw ApiError.forbidden('No tienes permiso para ver este usuario');
       }
     }
@@ -78,10 +91,19 @@ export class UsersService {
 
     if (input.actorUser && input.actorUser.role !== SUPER_ADMIN) {
       const { actorUser } = input;
-      if (!actorUser.storeId) {
+      const accessibleIds = await this.getAccessibleStoreIds(actorUser);
+      if (!accessibleIds.length) {
         throw ApiError.forbidden('No tienes un establecimiento asignado para crear usuarios');
       }
-      storeIdToAssign = actorUser.storeId;
+
+      if (input.storeId) {
+        if (!accessibleIds.includes(input.storeId)) {
+          throw ApiError.forbidden('No tienes permiso para asignar usuarios a esta sede');
+        }
+        storeIdToAssign = input.storeId;
+      } else {
+        storeIdToAssign = actorUser.storeId ?? accessibleIds[0];
+      }
 
       const roles = await this.usersRepo.getRoles();
       const targetRole = roles.find((r) => r.id === input.roleId);
@@ -152,10 +174,19 @@ export class UsersService {
 
     if (input.actorUser && input.actorUser.role !== SUPER_ADMIN) {
       const { actorUser } = input;
-      if (existing.storeId !== actorUser.storeId) {
+      const accessibleIds = await this.getAccessibleStoreIds(actorUser);
+      if (!existing.storeId || !accessibleIds.includes(existing.storeId)) {
         throw ApiError.forbidden('No tienes permiso para modificar este usuario');
       }
-      storeIdToAssign = actorUser.storeId;
+
+      if (input.storeId) {
+        if (!accessibleIds.includes(input.storeId)) {
+          throw ApiError.forbidden('No tienes permiso para asignar este usuario a esa sede');
+        }
+        storeIdToAssign = input.storeId;
+      } else {
+        storeIdToAssign = existing.storeId;
+      }
 
       if (input.roleId) {
         const roles = await this.usersRepo.getRoles();
@@ -231,7 +262,8 @@ export class UsersService {
       }
 
       if (actorUser.role !== SUPER_ADMIN) {
-        if (existing.storeId !== actorUser.storeId) {
+        const accessibleIds = await this.getAccessibleStoreIds(actorUser);
+        if (!existing.storeId || !accessibleIds.includes(existing.storeId)) {
           throw ApiError.forbidden('No tienes permiso para eliminar este usuario');
         }
       }

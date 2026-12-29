@@ -86,6 +86,18 @@ export class UsersRepository {
     return (data ?? []).map(mapUser);
   }
 
+  /** Lista los usuarios de múltiples sedes (establecimiento principal + sedes hijas). */
+  async findByStoreIds(storeIds: string[]): Promise<UserRecord[]> {
+    if (!storeIds.length) return [];
+    const { data, error } = await this.client
+      .from('users')
+      .select('*, roles(name), stores(name)')
+      .in('store_id', storeIds)
+      .order('full_name', { ascending: true });
+    throwIfError(error);
+    return (data ?? []).map(mapUser);
+  }
+
   async findById(id: string): Promise<UserRecord | null> {
     const { data, error } = await this.client
       .from('users')
