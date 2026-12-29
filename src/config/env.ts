@@ -75,17 +75,4 @@ export const env = {
     url: process.env.KEEP_ALIVE_URL || process.env.RENDER_EXTERNAL_URL || '',
     intervalMinutes: parseInt(process.env.KEEP_ALIVE_INTERVAL_MINUTES || '10', 10),
   },
-
-  // Factus (Facturación Electrónica DIAN Colombia) — nunca quemar credenciales en código
-  factus: {
-    url: (process.env.FACTUS_URL || '').replace(/\/+$/, ''),
-    clientId: process.env.FACTUS_CLIENT_ID || '',
-    clientSecret: process.env.FACTUS_CLIENT_SECRET || '',
-    username: process.env.FACTUS_USERNAME || '',
-    password: process.env.FACTUS_PASSWORD || '',
-    rangoFactura: process.env.FACTUS_RANGO_FACTURA ? Number(process.env.FACTUS_RANGO_FACTURA) : 0,
-    rangoNotaCredito: process.env.FACTUS_RANGO_NOTA_CREDITO ? Number(process.env.FACTUS_RANGO_NOTA_CREDITO) : 0,
-    rangoNomina: process.env.FACTUS_RANGO_NOMINA || '',
-    rangoAjusteNomina: process.env.FACTUS_RANGO_AJUSTE_NOMINA || '',
-  },
 } as const;
