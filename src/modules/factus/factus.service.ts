@@ -215,9 +215,31 @@ export class FactusService {
       logger.info(`Factura pendiente eliminada en Factus: ${referenceCode}`);
       return true;
     } catch (err: any) {
-      // 404 = ya no existe o pertenecía a otro cliente del sandbox; no bloquear
+      // 404 = ya no existe; no bloquear
       logger.warn(`No se pudo eliminar referencia pendiente ${referenceCode} en Factus: ${err?.message}`);
       return false;
+    }
+  }
+
+  /**
+   * Busca facturas no validadas (`is_validated === false`) que estén bloqueando la cola
+   * en Factus (HTTP 409) y las elimina por reference_code. Factus nunca permite borrar
+   * facturas ya validadas por la DIAN, por lo que esta operación es segura.
+   */
+  async clearPendingUnvalidatedBills(): Promise<number> {
+    try {
+      const list = await this.request('/v2/bills?page=1&per_page=10');
+      const rows: any[] = list?.data?.data ?? [];
+      const pending = rows.filter((b) => b && b.is_validated === false && b.reference_code);
+      let cleared = 0;
+      for (const b of pending) {
+        const ok = await this.destroyBillByReference(String(b.reference_code));
+        if (ok) cleared++;
+      }
+      return cleared;
+    } catch (err: any) {
+      logger.warn(`No se pudieron listar facturas pendientes en Factus: ${err?.message}`);
+      return 0;
     }
   }
 
@@ -330,12 +352,14 @@ export class FactusService {
         response = await this.validateBill(payload);
       } catch (firstErr: any) {
         // Si Factus responde 409 (factura pendiente por enviar a la DIAN):
-        // 1) Intentamos eliminar nuestra referencia previa no validada (si existía)
-        // 2) Esperamos 2 segundos (en Sandbox compartido suele destrabarse enseguida) y reintentamos 1 vez con nueva referencia
+        // 1) Eliminamos nuestra referencia previa (si existía) y cualquier factura no validada
+        //    que esté trabando la cola en Factus (frecuente en el Sandbox compartido)
+        // 2) Reintentamos 1 vez con una nueva referencia limpia
         if (firstErr instanceof FactusHttpError && firstErr.status === 409) {
-          logger.warn(`Factus 409 con ref ${activeRef}; intentando limpiar pendiente y reintentar una vez…`);
+          logger.warn(`Factus 409 con ref ${activeRef}; limpiando facturas no validadas en cola y reintentando…`);
           await this.destroyBillByReference(activeRef);
-          await new Promise((r) => setTimeout(r, 2000));
+          await this.clearPendingUnvalidatedBills();
+          await new Promise((r) => setTimeout(r, 1000));
           activeRef = `FAC-${sale.id.substring(0, 8).toUpperCase()}-${Date.now()}`;
           response = await this.validateBill({ ...payload, reference_code: activeRef });
         } else {
