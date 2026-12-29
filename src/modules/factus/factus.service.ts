@@ -187,7 +187,14 @@ export class FactusService {
   // 2. ENDPOINTS DIRECTOS DE FACTUS
   // =============================================
   async getNumberingRanges() {
-    return this.request('/v1/numbering-ranges');
+    try {
+      return await this.request('/v2/numbering-ranges');
+    } catch (err: any) {
+      if (err instanceof FactusHttpError && (err.status === 403 || err.status === 404)) {
+        return this.request('/v1/numbering-ranges');
+      }
+      throw err;
+    }
   }
 
   async validateBill(payload: FactusBillPayload) {
@@ -198,8 +205,31 @@ export class FactusService {
     });
   }
 
+  /** Elimina una factura NO validada en Factus por su reference_code (destraba error 409) */
+  async destroyBillByReference(referenceCode: string): Promise<boolean> {
+    if (!referenceCode) return false;
+    try {
+      await this.request(`/v2/bills/destroy/reference/${encodeURIComponent(referenceCode)}`, {
+        method: 'DELETE',
+      });
+      logger.info(`Factura pendiente eliminada en Factus: ${referenceCode}`);
+      return true;
+    } catch (err: any) {
+      // 404 = ya no existe o pertenecía a otro cliente del sandbox; no bloquear
+      logger.warn(`No se pudo eliminar referencia pendiente ${referenceCode} en Factus: ${err?.message}`);
+      return false;
+    }
+  }
+
   async showBill(number: string) {
-    return this.request(`/v1/bills/show/${encodeURIComponent(number)}`);
+    try {
+      return await this.request(`/v2/bills/${encodeURIComponent(number)}`);
+    } catch (err: any) {
+      if (err instanceof FactusHttpError && (err.status === 403 || err.status === 404)) {
+        return this.request(`/v1/bills/show/${encodeURIComponent(number)}`);
+      }
+      throw err;
+    }
   }
 
   async downloadBillPdf(number: string) {
@@ -294,14 +324,32 @@ export class FactusService {
     });
 
     try {
-      const response = await this.validateBill(payload);
-      const bill = response?.data?.bill ?? response?.bill ?? {};
+      let response: any;
+      let activeRef = referenceCode;
+      try {
+        response = await this.validateBill(payload);
+      } catch (firstErr: any) {
+        // Si Factus responde 409 (factura pendiente por enviar a la DIAN):
+        // 1) Intentamos eliminar nuestra referencia previa no validada (si existía)
+        // 2) Esperamos 2 segundos (en Sandbox compartido suele destrabarse enseguida) y reintentamos 1 vez con nueva referencia
+        if (firstErr instanceof FactusHttpError && firstErr.status === 409) {
+          logger.warn(`Factus 409 con ref ${activeRef}; intentando limpiar pendiente y reintentar una vez…`);
+          await this.destroyBillByReference(activeRef);
+          await new Promise((r) => setTimeout(r, 2000));
+          activeRef = `FAC-${sale.id.substring(0, 8).toUpperCase()}-${Date.now()}`;
+          response = await this.validateBill({ ...payload, reference_code: activeRef });
+        } else {
+          throw firstErr;
+        }
+      }
+
+      const bill = response?.data?.bill ?? response?.data ?? response?.bill ?? {};
 
       // REGLA DIAN: nunca fabricar un CUFE falso — solo guardar el CUFE real devuelto por Factus
       const realCufe: string | null = bill.cufe || null;
       const numeroFactura: string | null = bill.number || null;
-      const urlQr: string | null = bill.qr || bill.qr_image || null;
-      const urlPdf: string | null = bill.public_url || null;
+      const urlQr: string | null = bill.qr || bill.qr_image || bill.links?.qr || null;
+      const urlPdf: string | null = bill.public_url || bill.links?.public_url || null;
       const estado: 'APROBADA' | 'PENDIENTE' = realCufe ? 'APROBADA' : 'PENDIENTE';
 
       await this.client
@@ -314,7 +362,7 @@ export class FactusService {
           url_qr: urlQr,
           fecha_factura: new Date().toISOString(),
           error_factura: null,
-          factus_reference_code: referenceCode,
+          factus_reference_code: activeRef,
           updated_at: new Date().toISOString(),
         })
         .eq('id', sale.id);
@@ -323,7 +371,7 @@ export class FactusService {
         entityType: 'electronic_invoice',
         entityId: sale.id,
         action: 'factus.invoice_emitted',
-        description: `Factura electrónica ${numeroFactura || referenceCode} (${estado})`,
+        description: `Factura electrónica ${numeroFactura || activeRef} (${estado})`,
         userId: params.actorUserId,
         storeId: params.storeId,
         ipAddress: params.ipAddress,
@@ -340,7 +388,11 @@ export class FactusService {
       };
     } catch (err: any) {
       const status = err instanceof FactusHttpError ? err.status : 500;
-      const errorMsg = err?.message || 'Error al emitir factura electrónica en Factus';
+      const rawMsg = err?.message || 'Error al emitir factura electrónica en Factus';
+      const errorMsg =
+        status === 409
+          ? 'Factus tiene una factura pendiente por enviar a la DIAN (común en el Sandbox compartido). Espera unos segundos y presiona Reintentar en Facturas.'
+          : rawMsg;
       // 409 = pendiente de envío a DIAN; 422 / 408 / otros = ERROR (sin bloquear ni perder la venta)
       const nextEstado: 'PENDIENTE' | 'ERROR' = status === 409 ? 'PENDIENTE' : 'ERROR';
 
@@ -383,9 +435,11 @@ export class FactusService {
     actorUserId: string;
     ipAddress?: string;
   }) {
-    // Limpiar reference_code previo solo si hubo error 422 para generar un intento limpio
     const sale = await this.loadSaleForFactus(params.saleId, params.storeId);
-    if (sale.estado_factura === 'ERROR') {
+    // Si había una referencia previa pendiente o con error, intentamos eliminarla en Factus
+    // (DELETE /v2/bills/destroy/reference/:ref) y limpiamos factus_reference_code para un intento limpio
+    if (sale.estado_factura !== 'APROBADA' && sale.factus_reference_code) {
+      await this.destroyBillByReference(sale.factus_reference_code);
       await this.client
         .from('sales')
         .update({ factus_reference_code: null })
